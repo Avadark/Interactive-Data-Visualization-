@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interactive Data Visualization with Aggregation</title>
+<style>
+body { margin:0; font-family:Arial,sans-serif; background:linear-gradient(135deg,#1e3c72,#2a5298); color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; height:100vh; padding-top:20px; }
+h1 { margin-bottom:20px; text-align:center; }
+canvas { background:#eee; border-radius:12px; box-shadow:0 8px 20px rgba(0,0,0,0.4); margin-top:20px; }
+.controls { margin-top:20px; display:flex; flex-wrap:wrap; justify-content:center; }
+button, select { background:#ff9800; border:none; padding:10px 20px; margin:10px; border-radius:8px; color:#fff; font-size:16px; cursor:pointer; transition:background 0.3s; }
+button:hover, select:hover { background:#e68900; }
+.checkbox-container { margin-top:10px; display:flex; flex-wrap:wrap; justify-content:center; max-width:800px; }
+.checkbox-container label { margin:5px 10px; color:#000; font-weight:bold; }
+</style>
+</head>
+<body>
+<h1>Interactive Data Visualization with Aggregation</h1>
+<div class="controls">
+  <button id="uploadBtn">Upload Dataset</button>
+  <input type="file" id="fileInput" accept=".csv,.json" style="display:none">
+  <select id="aggregationSelect">
+    <option value="sum">Sum</option>
+    <option value="average">Average</option>
+    <option value="max">Maximum</option>
+    <option value="min">Minimum</option>
+  </select>
+  <button onclick="playAnimation()">Play</button>
+  <button onclick="pauseAnimation()">Pause</button>
+  <button onclick="setChartType('bar')">Bar Chart</button>
+  <button onclick="setChartType('pie')">Pie Chart</button>
+</div>
+<div class="checkbox-container" id="columnSelector"></div>
+<canvas id="chartCanvas" width="800" height="400"></canvas>
+
+<script>
+const canvas = document.getElementById("chartCanvas");
+const ctx = canvas.getContext("2d");
+const uploadBtn = document.getElementById('uploadBtn');
+const fileInput = document.getElementById('fileInput');
+const columnSelector = document.getElementById('columnSelector');
+const aggregationSelect = document.getElementById('aggregationSelect');
+
+let allLabels = [];
+let allData = [];
+let currentLabels = [];
+let currentData = [];
+let currentHeights = [];
+let targetHeights = [];
+let animationId;
+let isAnimating = false;
+let chartType = 'bar';
+const pieColors = ["#FF6384","#36A2EB","#FFCE56","#4BC0C0","#9966FF","#FF9F40","#C9CBCF"];
+
+function clearCanvas(){ ctx.fillStyle="#eee"; ctx.fillRect(0,0,canvas.width,canvas.height); }
+function calculateColumn(column, method){
+  switch(method){
+    case 'sum': return column.reduce((a,b)=>a+b,0);
+    case 'average': return column.reduce((a,b)=>a+b,0)/column.length;
+    case 'max': return Math.max(...column);
+    case 'min': return Math.min(...column);
+    default: return column.reduce((a,b)=>a+b,0);
+  }
+}
+function drawBarChart(){
+  clearCanvas();
+  if(currentHeights.length===0) return;
+  const baseY = canvas.height-40;
+  const totalBars = currentHeights.length;
+  const gap = Math.max(20,20-(totalBars-5)*2);
+  const barWidth = Math.min(80,(canvas.width-gap*(totalBars+1))/totalBars);
+  const maxVal = Math.max(...currentHeights,1);
+  const scale = (canvas.height-80)/maxVal;
+
+  ctx.fillStyle="#000";
+  ctx.font="14px Arial";
+  ctx.textAlign="center";
+
+  for(let i=0;i<totalBars;i++){
+    const x = gap+i*(barWidth+gap);
+    const height = currentHeights[i]*scale;
+    const gradient = ctx.createLinearGradient(x, baseY-height, x, baseY);
+    gradient.addColorStop(0,'#ff9800');
+    gradient.addColorStop(1,'#f44336');
+    ctx.fillStyle=gradient;
+    ctx.fillRect(x, baseY-height, barWidth, height);
+
+    ctx.fillStyle="#000";
+    let label = currentLabels[i];
+    if(label.length>10) label = label.slice(0,10)+"...";
+    ctx.fillText(label, x+barWidth/2, baseY+20);
+    ctx.fillText(Math.round(currentHeights[i]), x+barWidth/2, Math.max(baseY-height-10,10));
+  }
+}
+function drawPieChart(){
+  clearCanvas();
+  if(currentHeights.length===0) return;
+  const total = currentHeights.reduce((a,b)=>a+b,1);
+  let startAngle=-Math.PI/2;
+  const centerX=canvas.width/2;
+  const centerY=canvas.height/2;
+  const radius=Math.min(150,canvas.height/2-50);
+  const labelPositions = [];
+
+  for(let i=0;i<currentHeights.length;i++){
+    const value=currentHeights[i];
+    const sliceAngle=(value/total)*2*Math.PI;
+    ctx.fillStyle = pieColors[i%pieColors.length];
+    ctx.beginPath();
+    ctx.moveTo(centerX,centerY);
+    ctx.arc(centerX,centerY,radius,startAngle,startAngle+sliceAngle);
+    ctx.closePath();
+    ctx.fill();
+
+    const midAngle=startAngle+sliceAngle/2;
+    const labelRadius = radius + 30;
+    let x=centerX+Math.cos(midAngle)*labelRadius;
+    let y=centerY+Math.sin(midAngle)*labelRadius;
+    labelPositions.push({x,y,midAngle,value,index:i});
+
+    startAngle += sliceAngle;
+  }
+
+  labelPositions.sort((a,b)=>a.y-b.y);
+  for(let i=1;i<labelPositions.length;i++){
+    if(labelPositions[i].y - labelPositions[i-1].y < 16){
+      labelPositions[i].y = labelPositions[i-1].y + 16;
+    }
+  }
+
+  ctx.fillStyle="#000";
+  ctx.font="14px Arial";
+  for(let lp of labelPositions){
+    let label = currentLabels[lp.index];
+    if(label.length>15) label=label.slice(0,15)+"...";
+    const angle = lp.midAngle;
+    const lineStartX = canvas.width/2 + Math.cos(angle)*radius;
+    const lineStartY = canvas.height/2 + Math.sin(angle)*radius;
+    ctx.beginPath();
+    ctx.moveTo(lineStartX,lineStartY);
+    ctx.lineTo(lp.x,lp.y);
+    ctx.strokeStyle="#000";
+    ctx.stroke();
+    ctx.textAlign = lp.x > canvas.width/2 ? 'start' : 'end';
+    ctx.fillText(label+" ("+Math.round(lp.value)+")", lp.x, lp.y);
+  }
+}
+function drawChart(){ if(chartType==='bar') drawBarChart(); else drawPieChart(); }
+function animate(){ for(let i=0;i<currentHeights.length;i++){ currentHeights[i]+=(targetHeights[i]-currentHeights[i])*0.05; } drawChart(); if(isAnimating) animationId=requestAnimationFrame(animate); }
+function playAnimation(){if(!isAnimating){isAnimating=true;animate();}}
+function pauseAnimation(){isAnimating=false;cancelAnimationFrame(animationId);}
+function setChartType(type){chartType=type; drawChart();}
+
+function parseCSVColumns(content){
+  const lines=content.trim().split('\n');
+  const headers=lines[0].split(',').map(h=>h.trim());
+  const columns = headers.map(()=>[]);
+  for(let i=1;i<lines.length;i++){
+    const values=lines[i].split(',');
+    for(let j=0;j<headers.length;j++){
+      columns[j].push(parseFloat(values[j].trim())||0);
+    }
+  }
+  return {labels: headers, data: columns};
+}
+
+function createColumnCheckboxes(){
+  columnSelector.innerHTML='';
+  allLabels.forEach((label,index)=>{
+    const labelElem = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type='checkbox';
+    checkbox.checked=true;
+    checkbox.dataset.index=index;
+    checkbox.addEventListener('change',updateSelectedColumns);
+    labelElem.appendChild(checkbox);
+    labelElem.appendChild(document.createTextNode(' '+label));
+    columnSelector.appendChild(labelElem);
+  });
+}
+
+function updateSelectedColumns(){
+  const method = aggregationSelect.value;
+  const selectedIndexes = Array.from(columnSelector.querySelectorAll('input[type=checkbox]'))
+    .filter(cb=>cb.checked).map(cb=>parseInt(cb.dataset.index));
+  currentLabels = selectedIndexes.map(i=>allLabels[i]);
+  currentData = selectedIndexes.map(i=>calculateColumn(allData[i],method));
+  targetHeights=[...currentData];
+  currentHeights=new Array(currentData.length).fill(0);
+  isAnimating=true;
+  animate();
+}
+
+aggregationSelect.addEventListener('change',updateSelectedColumns);
+uploadBtn.addEventListener('click',()=>{ fileInput.click(); });
+fileInput.addEventListener('change',(event)=>{
+  const file=event.target.files[0];
+  if(!file) return;
+  const reader=new FileReader();
+  reader.onload=(e)=>{
+    const content=e.target.result;
+    let dataset;
+    if(file.name.endsWith('.json')){
+      dataset = JSON.parse(content);
+      if(!dataset.labels || !dataset.data) return alert('JSON must have labels and data arrays');
+      allLabels = dataset.labels;
+      allData = dataset.data;
+    } else {
+      dataset=parseCSVColumns(content);
+      allLabels = dataset.labels;
+      allData = dataset.data;
+    }
+    createColumnCheckboxes();
+    updateSelectedColumns();
+  };
+  reader.readAsText(file);
+});
+
+// Default demo data
+allLabels = ["Phishing","Malware","Ransomware","DDoS","Insider"];
+allData = [[180,220,140],[200,210,160],[130,90,70],[90,70,60],[60,50,40]];
+createColumnCheckboxes();
+updateSelectedColumns();
+</script>
+</body>
+</html>
